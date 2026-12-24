@@ -2,18 +2,19 @@
 
 Quiet prayer-time and dhikr cues for Muslim developers and builders, inside Claude Code, Codex, Gemini CLI, Antigravity and OpenCode.
 
-An AI cannot worship or make dhikr for you. zikr is only a tap on the shoulder: a single line at the end of a reply, then back to work.
+An AI cannot worship or make dhikr for you. zikr is only a tap on the shoulder: a line or two at the end of a reply, then back to work.
 
 ```
 ...all 42 tests pass.
 
 ---
-Maghrib is in about 14 minutes, so the Asr window is closing; want me to run the slower checks while you're away?
+Asr ends in 14 minutes, then Maghrib at 19:10. Hayya 'alas-solah; want me to run the slower checks while you're away?
 ```
 
 ## What you get
 
-- **Before each prayer** (within 20 minutes): the time, what window is closing, and an offer to run something while you step away.
+- **Before each prayer** (within 20 minutes): which prayer is ending, which comes next and when, and an offer to run something while you step away.
+- **Dhuha**, once each morning, from 20 minutes after sunrise.
 - **Jumu'ah** on Fridays, up to 1 hour ahead.
 - **Last third of the night**, **end of Fajr**, and an occasional reminder of **Bismillah, Alhamdulillah or salawat** (at most every 3 hours).
 
@@ -82,7 +83,7 @@ Rough estimates, at about 4 characters per token:
 |---|---|
 | Every session (the skill's description) | about 80 tokens |
 | A message with no cue due (most of them) | 0 |
-| A message with a cue | about 50 to 70 tokens, plus Claude's one-line reply |
+| A message with a cue | about 80 to 110 tokens, plus Claude's short reply |
 | The city question, until a city is set (at most once a day) | about 170 tokens |
 | Using a `zikr` command | about 700 tokens (the skill's instructions) |
 
@@ -102,7 +103,7 @@ Calculated times can differ by a few minutes from your local timetable. Check th
 
 ## How it works
 
-A hook runs [`zikr.py`](skills/zikr/scripts/zikr.py) when you send a message (in Antigravity, before each model call). The script decides whether anything is due; almost always it adds nothing. When it does, your agent words it as one line. Timing lives in code because a language model cannot reliably tell the time.
+A hook runs [`zikr.py`](skills/zikr/scripts/zikr.py) when you send a message (in Antigravity, before each model call). The script decides whether anything is due; almost always it adds nothing. When it does, your agent words it as a line or two. Timing lives in code because a language model cannot reliably tell the time.
 
 ## Words used here
 

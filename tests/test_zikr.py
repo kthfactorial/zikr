@@ -54,8 +54,7 @@ class CueTests(unittest.TestCase):
         now = at(THU, "18:55")
         cfg = config(now)
         first = zikr.next_cue(cfg, now)
-        self.assertIn("Maghrib at 19:10 (in 15 min)", first)
-        self.assertIn("Asr window ends", first)
+        self.assertIn("Asr ends in 15 min, then Maghrib at 19:10", first)
         self.assertIsNone(zikr.next_cue(cfg, now + timedelta(minutes=5)))
 
     def test_late_prompt_still_gets_the_cue(self):
@@ -65,14 +64,32 @@ class CueTests(unittest.TestCase):
         self.assertTrue(self.cue(THU, "06:50").startswith("CLOSING"))
 
     def test_quiet_away_from_any_window(self):
-        self.assertIsNone(self.cue(THU, "10:00"))
+        self.assertIsNone(self.cue(THU, "14:30"))
+
+    def test_dhuha_once_between_sunrise_and_dhuhr(self):
+        self.assertIsNone(self.cue(THU, "07:24"))
+        now = at(THU, "07:25")
+        cfg = config(now)
+        self.assertIn("Next: Dhuhr at 13:10", zikr.next_cue(cfg, now))
+        self.assertIsNone(zikr.next_cue(cfg, now + timedelta(hours=1)))
+        self.assertIn("Jumu'ah at 13:10", self.cue(FRI, "09:00"))
+
+    def test_ending_fajr_hands_over_to_what_is_next(self):
+        cue = self.cue(THU, "06:50")
+        self.assertIn("Fajr ends in 15 min", cue)
+        self.assertIn("Dhuha from about 07:25, then Dhuhr at 13:10", cue)
+
+    def test_each_prayer_cue_has_its_phrase(self):
+        self.assertIn(zikr.COME, zikr.phrase_for("PRAYER: Asr ends"))
+        self.assertIn(zikr.BETTER, zikr.phrase_for("PRAYER: Fajr at 05:40"))
+        self.assertIn(zikr.SUCCESS, zikr.phrase_for("DHUHA: open"))
 
     def test_jumuah_replaces_friday_dhuhr(self):
         self.assertTrue(self.cue(FRI, "12:30").startswith("JUMUAH"))
         self.assertTrue(self.cue(THU, "12:55").startswith("PRAYER: Dhuhr"))
 
     def test_jumuah_starts_one_hour_ahead(self):
-        self.assertIsNone(self.cue(FRI, "12:09"))
+        self.assertFalse((self.cue(FRI, "12:09") or "").startswith("JUMUAH"))
         self.assertTrue(self.cue(FRI, "12:10").startswith("JUMUAH"))
 
     def test_jumuah_custom_time_and_off(self):
@@ -92,7 +109,7 @@ class CueTests(unittest.TestCase):
         self.assertIsNone(self.cue(THU, "18:55", snoozed_until=later))
 
     def test_dhikr_off_keeps_prayer_cues(self):
-        self.assertIsNone(self.cue(THU, "10:00", dhikr=False, last_dhikr=0))
+        self.assertIsNone(self.cue(THU, "14:30", dhikr=False, last_dhikr=0))
         self.assertIn("Maghrib", self.cue(THU, "18:55", dhikr=False, last_dhikr=0))
 
     def test_unset_city_asks_once_a_day(self):

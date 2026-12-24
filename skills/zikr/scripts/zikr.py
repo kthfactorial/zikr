@@ -26,6 +26,11 @@ JUMUAH_LEAD = 60 * 60
 DHIKR_EVERY = 3 * 3600
 FETCH_RETRY = 30 * 60
 SETUP_EVERY = 24 * 3600
+DHUHA_AFTER_SUNRISE = 20 * 60
+
+COME = "Hayya 'alas-solah (come to prayer)"
+BETTER = "As-solatu khayrun minan-nawm (prayer is better than sleep)"
+SUCCESS = "Success is only through Allah SWT"
 
 
 def config_path() -> Path:
@@ -150,11 +155,12 @@ def prayer_cue(cfg: dict, now: datetime, fired: dict) -> str | None:
             fired[key] = now.timestamp()
             mins = int(seconds // 60)
             if name == "Sunrise":
-                return f"CLOSING: Fajr ends at sunrise, {hhmm(day[name])} (in {mins} min)."
-            text = f"PRAYER: {name} at {hhmm(day[name])} (in {mins} min)."
+                dhuha = day[name] + timedelta(seconds=DHUHA_AFTER_SUNRISE)
+                return (f"CLOSING: Fajr ends in {mins} min, at sunrise ({hhmm(day[name])}). "
+                        f"Next: Dhuha from about {hhmm(dhuha)}, then {noon_prayer(day, friday)}.")
             if name in CLOSES:
-                text += f" The {CLOSES[name]} window ends then."
-            return text
+                return f"PRAYER: {CLOSES[name]} ends in {mins} min, then {name} at {hhmm(day[name])}."
+            return f"PRAYER: {name} at {hhmm(day[name])} (in {mins} min)."
 
         # Last third of the night that began on `date`, up to the next Fajr.
         start = day.get("Lastthird")
@@ -162,8 +168,19 @@ def prayer_cue(cfg: dict, now: datetime, fired: dict) -> str | None:
         key = f"{date}:Tahajjud"
         if start and start <= now < fajr - timedelta(seconds=PRAYER_LEAD) and key not in fired:
             fired[key] = now.timestamp()
-            return f"TAHAJJUD: the last third of the night; Fajr is around {hhmm(fajr)}."
+            return f"TAHAJJUD: the last third of the night. Next: Fajr around {hhmm(fajr)}."
+
+        # Dhuha: from a little after sunrise until the Dhuhr reminder takes over.
+        opens = day["Sunrise"] + timedelta(seconds=DHUHA_AFTER_SUNRISE)
+        key = f"{date}:Dhuha"
+        if opens <= now < day["Dhuhr"] - timedelta(seconds=PRAYER_LEAD) and key not in fired:
+            fired[key] = now.timestamp()
+            return f"DHUHA: the time for Dhuha, a voluntary prayer, is open. Next: {noon_prayer(day, friday)}."
     return None
+
+
+def noon_prayer(day: dict, friday: datetime | None) -> str:
+    return f"Jumu'ah at {hhmm(friday)}" if friday else f"Dhuhr at {hhmm(day['Dhuhr'])}"
 
 
 def setup_cue() -> str:
@@ -203,9 +220,17 @@ def next_cue(cfg: dict, now: datetime) -> str | None:
     return None
 
 
-GUIDANCE = "After your answer, add '---' and one short sentence to the user. You are a tool, never a worshipper."
+GUIDANCE = "After your answer, add '---' and one or two short sentences to the user. You are a tool, never a worshipper."
 FLEXIBLE = "Skip if they are debugging or stressed."
 TIMELY = "Include it. You may offer to run a long task meanwhile; start or commit nothing unasked."
+
+
+def phrase_for(cue: str) -> str:
+    """The call to include with a prayer cue."""
+    if cue.startswith("DHUHA"):
+        return f' Include: "{SUCCESS}".'
+    call = BETTER if cue.startswith(("CLOSING", "TAHAJJUD", "PRAYER: Fajr")) else COME
+    return f' Include one of: "{call}" or "{SUCCESS}".'
 
 
 def due_message() -> str:
@@ -218,8 +243,9 @@ def due_message() -> str:
     save(cfg)
     if not cue:
         return ""
-    timely = cue.startswith(("PRAYER", "CLOSING", "JUMUAH"))
-    return f"[zikr] {cue} {GUIDANCE} {TIMELY if timely else FLEXIBLE}"
+    if cue.startswith(("PRAYER", "CLOSING", "JUMUAH", "DHUHA", "TAHAJJUD")):
+        return f"[zikr] {cue}{phrase_for(cue)} {GUIDANCE} {TIMELY}"
+    return f"[zikr] {cue} {GUIDANCE} {FLEXIBLE}"
 
 
 def emit(message: str, fmt: str) -> None:

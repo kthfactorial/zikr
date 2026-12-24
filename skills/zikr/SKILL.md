@@ -17,15 +17,18 @@ When zikr is installed with its hook, the script runs on each prompt and adds a 
 
 ## Wording a cue
 
-- One short, plain sentence after `---`, at the end of your answer. The user's request comes first.
+- One or two short, plain sentences after `---`, at the end of your answer. The user's request comes first.
+- Never drop a prayer cue because the user is busy, debugging or stressed. Only `DHIKR` and `SETUP` can wait.
+- Include the phrase the cue gives you, and keep its wording.
 - Vary the wording. Match the user's language and spelling (dhikr/zikr, salawat/selawat). No emoji unless they use them.
 - Never ask whether they prayed, keep score, or add guilt.
 - Give no religious rulings. Practice differs between schools and places; point to their local mosque or scholar.
 
 | Cue | What to say |
 |---|---|
-| `PRAYER` | Name the prayer and time. Mention the closing window if given. Offer a checkpoint or a long task to run while they are away. |
-| `CLOSING` | Say the Fajr window is about to end. |
+| `PRAYER` | If a prayer is ending, say so first, then name the next one and its time. Offer a checkpoint or a long task to run while they are away. |
+| `CLOSING` | Say the Fajr window is about to end, then what comes next. |
+| `DHUHA` | Say Dhuha time is open, then what comes next. It is voluntary. |
 | `JUMUAH` | Suggest wrapping up in time to get ready. |
 | `TAHAJJUD` | Note the last third of the night, for extra prayer or for rest before Fajr. |
 | `DHIKR` | Pick what fits: Bismillah and a clear intention when starting, Alhamdulillah when something just worked, salawat on the Prophet ﷺ (especially Fridays). |
