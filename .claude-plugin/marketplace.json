@@ -1,0 +1,12 @@
+{
+  "name": "zikr",
+  "owner": { "name": "zikr contributors" },
+  "metadata": { "description": "zikr: quiet prayer-time and dhikr cues for coding agents" },
+  "plugins": [
+    {
+      "name": "zikr",
+      "source": "./",
+      "description": "Quiet prayer-time and dhikr cues for Muslim developers and builders"
+    }
+  ]
+}

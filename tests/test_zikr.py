@@ -1,0 +1,161 @@
+"""Run with: python -m unittest discover -s tests (no network needed)."""
+
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "zikr" / "scripts"))
+import zikr  # noqa: E402
+
+TZ = timezone(timedelta(hours=8))
+
+
+def day(date, **overrides):
+    """One cached day, shaped like the API's ISO 8601 timings."""
+    clock = {"Fajr": "05:40", "Sunrise": "07:05", "Dhuhr": "13:10",
+             "Asr": "16:35", "Maghrib": "19:10", "Isha": "20:25"}
+    clock.update(overrides)
+    times = {k: f"{date}T{v}:00+08:00" for k, v in clock.items()}
+    nxt = (datetime.fromisoformat(date) + timedelta(days=1)).date()
+    times["Lastthird"] = f"{nxt}T03:05:00+08:00"
+    return times
+
+
+def at(date, clock):
+    return datetime.fromisoformat(f"{date}T{clock}:00+08:00").astimezone(timezone.utc)
+
+
+# 2026-12-24 is a Thursday, 2026-12-25 a Friday.
+THU, FRI = "2026-12-24", "2026-12-25"
+
+
+def config(now, **extra):
+    """A set-up user with no soft cue due."""
+    ts = now.timestamp()
+    cfg = {"city": "Testville", "country": "XX", "days": {THU: day(THU), FRI: day(FRI)},
+           "last_dhikr": ts}
+    cfg.update(extra)
+    return cfg
+
+
+class CueTests(unittest.TestCase):
+    def cue(self, date, clock, **extra):
+        now = at(date, clock)
+        return zikr.next_cue(config(now, **extra), now)
+
+    def test_prayer_cue_once_and_names_closing_window(self):
+        now = at(THU, "18:55")
+        cfg = config(now)
+        first = zikr.next_cue(cfg, now)
+        self.assertIn("Maghrib at 19:10 (in 15 min)", first)
+        self.assertIn("Asr window ends", first)
+        self.assertIsNone(zikr.next_cue(cfg, now + timedelta(minutes=5)))
+
+    def test_late_prompt_still_gets_the_cue(self):
+        self.assertIn("Maghrib", self.cue(THU, "19:07"))
+
+    def test_sunrise_closes_fajr(self):
+        self.assertTrue(self.cue(THU, "06:50").startswith("CLOSING"))
+
+    def test_quiet_away_from_any_window(self):
+        self.assertIsNone(self.cue(THU, "10:00"))
+
+    def test_jumuah_replaces_friday_dhuhr(self):
+        self.assertTrue(self.cue(FRI, "12:30").startswith("JUMUAH"))
+        self.assertTrue(self.cue(THU, "12:55").startswith("PRAYER: Dhuhr"))
+
+    def test_jumuah_starts_one_hour_ahead(self):
+        self.assertIsNone(self.cue(FRI, "12:09"))
+        self.assertTrue(self.cue(FRI, "12:10").startswith("JUMUAH"))
+
+    def test_jumuah_custom_time_and_off(self):
+        self.assertIn("13:45", self.cue(FRI, "13:15", jumuah="13:45"))
+        self.assertIn("Dhuhr", self.cue(FRI, "12:55", jumuah="off"))
+
+    def test_tahajjud_after_midnight_uses_previous_day(self):
+        self.assertTrue(self.cue(FRI, "03:30").startswith("TAHAJJUD"))
+
+    def test_prayers_off_keeps_other_cues(self):
+        self.assertIsNone(self.cue(THU, "18:55", prayers=False))
+        self.assertTrue(self.cue(THU, "18:55", prayers=False, last_dhikr=0).startswith("DHIKR"))
+
+    def test_off_and_snooze_are_silent(self):
+        self.assertIsNone(self.cue(THU, "18:55", enabled=False))
+        later = at(THU, "22:00").timestamp()
+        self.assertIsNone(self.cue(THU, "18:55", snoozed_until=later))
+
+    def test_dhikr_off_keeps_prayer_cues(self):
+        self.assertIsNone(self.cue(THU, "10:00", dhikr=False, last_dhikr=0))
+        self.assertIn("Maghrib", self.cue(THU, "18:55", dhikr=False, last_dhikr=0))
+
+    def test_unset_city_hints_once(self):
+        now = at(THU, "10:00")
+        cfg = {}
+        self.assertTrue(zikr.next_cue(cfg, now).startswith("SETUP"))
+        self.assertFalse((zikr.next_cue(cfg, now) or "").startswith("SETUP"))
+
+    def test_polar_times_are_ignored(self):
+        flat = day(THU, Fajr="00:46", Sunrise="00:46", Maghrib="00:46", Isha="00:46")
+        self.assertIsNone(zikr.parse_day(flat))
+
+    def test_isha_after_midnight_is_next_day(self):
+        parsed = zikr.parse_day(day(THU, Maghrib="22:00", Isha="00:15"))
+        self.assertEqual(parsed["Isha"].day, 25)
+
+
+class HookTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "zikr.json"
+        patcher = mock.patch.dict(os.environ, {"ZIKR_CONFIG": str(self.path)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_cli(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            zikr.main(list(argv))
+        return out.getvalue()
+
+    def test_hook_survives_network_failure(self):
+        self.path.write_text(json.dumps({"city": "Testville", "country": "XX"}), encoding="utf-8")
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            self.assertIn("[zikr] DHIKR", self.run_cli("hook"))
+        self.assertIn("fetch_failed", json.loads(self.path.read_text(encoding="utf-8")))
+
+    def test_hook_survives_corrupt_config(self):
+        self.path.write_text("{not json", encoding="utf-8")
+        self.assertIn("SETUP", self.run_cli("hook"))
+
+    def test_json_formats_always_emit_valid_json(self):
+        self.path.write_text(json.dumps({"enabled": False}), encoding="utf-8")
+        self.assertEqual(json.loads(self.run_cli("hook", "--format", "gemini")), {})
+        self.assertEqual(json.loads(self.run_cli("hook", "--format", "antigravity")), {"injectSteps": []})
+        self.assertEqual(self.run_cli("hook"), "")
+
+    def test_json_formats_carry_the_cue(self):
+        gemini = json.loads(self.run_cli("hook", "--format", "gemini"))
+        self.assertIn("[zikr] SETUP", gemini["hookSpecificOutput"]["additionalContext"])
+        self.path.unlink()
+        step = json.loads(self.run_cli("hook", "--format", "antigravity"))["injectSteps"][0]
+        self.assertIn("[zikr] SETUP", step["systemMessage"]["systemMessage"])
+
+    def test_request_goes_to_the_timings_endpoint(self):
+        seen = []
+        with mock.patch("urllib.request.urlopen", side_effect=lambda req, timeout: seen.append(req.full_url) or (_ for _ in ()).throw(OSError())):
+            with self.assertRaises(OSError):
+                zikr.fetch_day({"city": "New York", "country": "US"}, datetime(2026, 12, 24).date())
+        self.assertTrue(seen[0].startswith("https://api.aladhan.com/v1/timingsByCity/24-12-2026?"))
+        self.assertIn("city=New+York", seen[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

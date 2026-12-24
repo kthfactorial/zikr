@@ -1,0 +1,9 @@
+{
+  "name": "zikr",
+  "version": "0.1.0",
+  "description": "Quiet prayer-time and dhikr cues for Muslim developers and builders",
+  "author": { "name": "zikr contributors" },
+  "license": "MIT",
+  "repository": "https://github.com/kthfactorial/zikr",
+  "keywords": ["muslim", "prayer-times", "dhikr", "focus"]
+}

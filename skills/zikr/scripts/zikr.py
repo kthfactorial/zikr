@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""zikr: decide when a quiet cue is due. Standard library only.
+
+The script owns all timing (prayer windows, cooldowns, snoozes) because a
+language model cannot reliably tell the time. The model only words the cue.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+API = "https://api.aladhan.com/v1/timingsByCity/{date}?{query}"
+ORDER = ("Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha")
+# The window that ends when this time arrives.
+CLOSES = {"Sunrise": "Fajr", "Asr": "Dhuhr", "Maghrib": "Asr", "Isha": "Maghrib"}
+
+PRAYER_LEAD = 20 * 60
+JUMUAH_LEAD = 60 * 60
+DHIKR_EVERY = 3 * 3600
+FETCH_RETRY = 30 * 60
+
+
+def config_path() -> Path:
+    return Path(os.environ.get("ZIKR_CONFIG") or Path.home() / ".zikr.json")
+
+
+def load() -> dict:
+    try:
+        data = json.loads(config_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(cfg: dict) -> None:
+    path = config_path()
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def fetch_day(cfg: dict, date) -> dict:
+    """Return the API's data block for one date. Raises on any failure."""
+    query = {"city": cfg["city"], "country": cfg["country"], "iso8601": "true"}
+    # With no method given, AlAdhan picks the authority nearest the city.
+    if cfg.get("method") is not None:
+        query["method"] = cfg["method"]
+    if cfg.get("school") is not None:
+        query["school"] = cfg["school"]
+    url = API.format(date=date.strftime("%d-%m-%Y"), query=urllib.parse.urlencode(query))
+    req = urllib.request.Request(url, headers={"User-Agent": "zikr-skill"})
+    with urllib.request.urlopen(req, timeout=4) as resp:
+        return json.load(resp)["data"]
+
+
+def keep_times(data: dict) -> dict:
+    return {k: data["timings"][k][:25] for k in ORDER + ("Lastthird",)}
+
+
+def parse_day(times: dict) -> dict | None:
+    """Turn cached strings into datetimes, or None if the day makes no sense.
+
+    Near the poles the sun may not set or rise, and the calculated times
+    collapse onto each other. Staying quiet is better than guessing.
+    """
+    try:
+        parsed = {k: datetime.fromisoformat(v) for k, v in times.items()}
+        if parsed["Isha"] < parsed["Maghrib"] and parsed["Isha"].hour < 6:
+            parsed["Isha"] += timedelta(days=1)  # Isha after midnight
+        seq = [parsed[k] for k in ORDER]
+    except (KeyError, TypeError, ValueError):
+        return None
+    return parsed if all(a < b for a, b in zip(seq, seq[1:])) else None
+
+
+def city_now(cfg: dict, now: datetime) -> datetime:
+    """`now` on the city's clock, which may differ from this machine's."""
+    for day in sorted(cfg.get("days", {}), reverse=True):
+        try:
+            return now.astimezone(datetime.fromisoformat(cfg["days"][day]["Dhuhr"]).tzinfo)
+        except (KeyError, ValueError):
+            continue
+    return now.astimezone()
+
+
+def refresh(cfg: dict, now: datetime) -> None:
+    """Make sure yesterday and today are cached (yesterday covers after-midnight)."""
+    if not cfg.get("city"):
+        return
+    if now.timestamp() - cfg.get("fetch_failed", 0) < FETCH_RETRY:
+        return
+    today = city_now(cfg, now).date()
+    wanted = [today - timedelta(days=1), today]
+    days = cfg.get("days", {})
+    try:
+        for date in wanted:
+            if date.isoformat() not in days:
+                days[date.isoformat()] = keep_times(fetch_day(cfg, date))
+    except Exception:
+        cfg["fetch_failed"] = now.timestamp()
+    cfg["days"] = {d: t for d, t in days.items() if d >= wanted[0].isoformat()}
+
+
+def hhmm(moment: datetime) -> str:
+    return moment.strftime("%H:%M")
+
+
+def jumuah_time(cfg: dict, date: str, dhuhr: datetime) -> datetime | None:
+    """When Friday prayer is for this user, or None if they turned it off."""
+    setting = cfg.get("jumuah", "auto")
+    if setting == "off" or datetime.fromisoformat(date).weekday() != 4:
+        return None
+    if setting == "auto":
+        return dhuhr
+    hour, minute = map(int, setting.split(":"))
+    return dhuhr.replace(hour=hour, minute=minute, second=0)
+
+
+def prayer_cue(cfg: dict, now: datetime, fired: dict) -> str | None:
+    if not cfg.get("prayers", True):
+        return None
+    for date, raw in sorted(cfg.get("days", {}).items()):
+        day = parse_day(raw)
+        if not day:
+            continue
+
+        friday = jumuah_time(cfg, date, day["Dhuhr"])
+        if friday and 0 < (friday - now).total_seconds() <= JUMUAH_LEAD:
+            key = f"{date}:Jumuah"
+            if key not in fired:
+                fired[key] = now.timestamp()
+                mins = int((friday - now).total_seconds() // 60)
+                return f"JUMUAH: Friday prayer at {hhmm(friday)} (in {mins} min)."
+
+        for name in ORDER:
+            if name == "Dhuhr" and friday:
+                continue  # the Jumu'ah cue covers it
+            seconds = (day[name] - now).total_seconds()
+            key = f"{date}:{name}"
+            if not 0 < seconds <= PRAYER_LEAD or key in fired:
+                continue
+            fired[key] = now.timestamp()
+            mins = int(seconds // 60)
+            if name == "Sunrise":
+                return f"CLOSING: Fajr ends at sunrise, {hhmm(day[name])} (in {mins} min)."
+            text = f"PRAYER: {name} at {hhmm(day[name])} (in {mins} min)."
+            if name in CLOSES:
+                text += f" The {CLOSES[name]} window ends then."
+            return text
+
+        # Last third of the night that began on `date`, up to the next Fajr.
+        start = day.get("Lastthird")
+        fajr = day["Fajr"] + timedelta(days=1)
+        key = f"{date}:Tahajjud"
+        if start and start <= now < fajr - timedelta(seconds=PRAYER_LEAD) and key not in fired:
+            fired[key] = now.timestamp()
+            return f"TAHAJJUD: the last third of the night; Fajr is around {hhmm(fajr)}."
+    return None
+
+
+def next_cue(cfg: dict, now: datetime) -> str | None:
+    """Return at most one cue and record that it was used. Mutates cfg."""
+    if not cfg.get("enabled", True):
+        return None
+    ts = now.timestamp()
+
+    if ts < cfg.get("snoozed_until", 0):
+        return None
+
+    fired = {k: v for k, v in cfg.get("fired", {}).items() if ts - v < 3 * 86400}
+    cfg["fired"] = fired
+
+    if not cfg.get("city") and not cfg.get("setup_hinted"):
+        cfg["setup_hinted"] = True
+        return 'SETUP: tell the user once that "zikr setup <city>, <country>" enables prayer-time cues.'
+
+    cue = prayer_cue(cfg, now, fired)
+    if cue:
+        return cue
+    if cfg.get("dhikr", True) and ts - cfg.get("last_dhikr", 0) >= DHIKR_EVERY:
+        cfg["last_dhikr"] = ts
+        return "DHIKR: an optional moment for remembrance."
+    return None
+
+
+GUIDANCE = "After your answer, add '---' and one short sentence to the user. You are a tool, never a worshipper."
+FLEXIBLE = "Skip if they are debugging or stressed."
+TIMELY = "Include it. You may offer to run a long task meanwhile; start or commit nothing unasked."
+
+
+def due_message() -> str:
+    """The line to hand to the model, or an empty string."""
+    cfg = load()
+    now = datetime.now(timezone.utc)
+    if cfg.get("enabled", True):
+        refresh(cfg, now)
+    cue = next_cue(cfg, now)
+    save(cfg)
+    if not cue:
+        return ""
+    timely = cue.startswith(("PRAYER", "CLOSING", "JUMUAH"))
+    return f"[zikr] {cue} {GUIDANCE} {TIMELY if timely else FLEXIBLE}"
+
+
+def emit(message: str, fmt: str) -> None:
+    """Each tool expects hook output in its own shape."""
+    if fmt == "gemini":
+        output = {}
+        if message:
+            output["hookSpecificOutput"] = {"hookEventName": "BeforeAgent", "additionalContext": message}
+        print(json.dumps(output))
+    elif fmt == "antigravity":
+        steps = [{"systemMessage": {"systemMessage": message}}] if message else []
+        print(json.dumps({"injectSteps": steps}))
+    elif message:
+        print(message)
+
+
+def cmd_hook(args) -> None:
+    message = ""
+    try:
+        message = due_message()
+    finally:
+        emit(message, args.format)  # JSON formats need output even on failure
+
+
+def describe(cfg: dict) -> str:
+    if not cfg.get("city"):
+        return 'No city set. Run: setup "<city>" "<country>"'
+    today = city_now(cfg, datetime.now(timezone.utc)).date().isoformat()
+    raw = cfg.get("days", {}).get(today)
+    lines = [f"{cfg['city']}, {cfg['country']} on {today}"]
+    if cfg.get("method_name"):
+        lines.append(f"Method: {cfg['method_name']} ({cfg.get('timezone')})")
+    if not raw:
+        lines.append("Prayer times unavailable right now.")
+    elif not parse_day(raw):
+        lines.append("Times at this latitude are unreliable today, so prayer cues are paused.")
+    else:
+        lines.append("  ".join(f"{k} {raw[k][11:16]}" for k in ORDER))
+    off = [n for n, on in (("all cues", cfg.get("enabled", True)), ("prayer cues", cfg.get("prayers", True)), ("dhikr cues", cfg.get("dhikr", True))) if not on]
+    if off:
+        lines.append("Muted: " + ", ".join(off))
+    return "\n".join(lines)
+
+
+def cmd_setup(args) -> None:
+    cfg = load()
+    new = dict(cfg, city=args.city.strip(), country=args.country.strip(), enabled=True, days={})
+    new["method"] = args.method
+    new["school"] = 1 if args.hanafi else None
+    new.pop("fetch_failed", None)
+    now = datetime.now(timezone.utc)
+    try:
+        data = fetch_day(new, now.astimezone().date())
+        meta = data["meta"]
+        new["method_name"] = meta["method"]["name"]
+        new["timezone"] = meta["timezone"]
+        new["days"] = {now.astimezone().date().isoformat(): keep_times(data)}
+    except Exception as exc:
+        sys.exit(f"zikr could not fetch prayer times for that city, so nothing was changed ({exc}).")
+    refresh(new, now)
+    save(new)
+    print(describe(new))
+    print("Compare these with your local mosque or authority; calculated times can differ by a few minutes.")
+
+
+def cmd_status(_args) -> None:
+    cfg = load()
+    refresh(cfg, datetime.now(timezone.utc))
+    save(cfg)
+    print(describe(cfg))
+
+
+def cmd_set(**changes) -> None:
+    cfg = load()
+    cfg.update(changes)
+    save(cfg)
+
+
+def cmd_switch(args) -> None:
+    cmd_set(enabled=args.command == "on")
+    print(f"zikr {args.command}.")
+
+
+def cmd_snooze(args) -> None:
+    until = datetime.now(timezone.utc) + timedelta(hours=args.hours)
+    cmd_set(snoozed_until=until.timestamp())
+    print(f"zikr snoozed for {args.hours:g}h.")
+
+
+def cmd_prayers(args) -> None:
+    cmd_set(prayers=args.state == "on")
+    print(f"zikr prayer cues {args.state}.")
+
+
+def cmd_dhikr(args) -> None:
+    cmd_set(dhikr=args.state == "on")
+    print(f"zikr dhikr cues {args.state}.")
+
+
+def clock_or_word(value: str) -> str:
+    value = value.lower()
+    if value in ("auto", "off"):
+        return value
+    try:
+        return datetime.strptime(value, "%H:%M").strftime("%H:%M")
+    except ValueError:
+        raise argparse.ArgumentTypeError("use auto, off, or a 24-hour time such as 13:30")
+
+
+def cmd_jumuah(args) -> None:
+    cmd_set(jumuah=args.value)
+    print(f"zikr Jumu'ah cue: {args.value}.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="zikr")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    setup = sub.add_parser("setup", help="set your city")
+    setup.add_argument("city")
+    setup.add_argument("country")
+    setup.add_argument("--method", type=int, help="AlAdhan method id (default: nearest authority)")
+    setup.add_argument("--hanafi", action="store_true", help="Hanafi timing for Asr")
+    setup.set_defaults(func=cmd_setup)
+
+    sub.add_parser("status", help="show today's times").set_defaults(func=cmd_status)
+    hook = sub.add_parser("hook", help="print a cue if one is due")
+    hook.add_argument("--format", choices=("text", "gemini", "antigravity"), default="text")
+    hook.set_defaults(func=cmd_hook)
+    for name in ("on", "off"):
+        sub.add_parser(name).set_defaults(func=cmd_switch)
+
+    snooze = sub.add_parser("snooze", help="mute for some hours")
+    snooze.add_argument("hours", type=float)
+    snooze.set_defaults(func=cmd_snooze)
+
+    prayers = sub.add_parser("prayers", help="mute or unmute prayer cues only")
+    prayers.add_argument("state", choices=("on", "off"))
+    prayers.set_defaults(func=cmd_prayers)
+
+    dhikr = sub.add_parser("dhikr", help="mute or unmute dhikr cues only")
+    dhikr.add_argument("state", choices=("on", "off"))
+    dhikr.set_defaults(func=cmd_dhikr)
+
+    jumuah = sub.add_parser("jumuah", help="auto, off, or your mosque's time")
+    jumuah.add_argument("value", type=clock_or_word)
+    jumuah.set_defaults(func=cmd_jumuah)
+    return parser
+
+
+def main(argv=None) -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    try:
+        args.func(args)
+    except Exception as exc:
+        # A hook must never get in the way of the user's prompt.
+        if args.command != "hook":
+            sys.exit(f"zikr: {exc}")
+
+
+if __name__ == "__main__":
+    main()

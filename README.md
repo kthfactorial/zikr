@@ -1,0 +1,118 @@
+# zikr
+
+Quiet prayer-time and dhikr cues for Muslim developers and builders, inside Claude Code, Codex, Gemini CLI, Antigravity and OpenCode.
+
+An AI cannot worship or make dhikr for you. zikr is only a tap on the shoulder: a single line at the end of a reply, then back to work.
+
+```
+...all 42 tests pass.
+
+---
+Maghrib is in about 14 minutes, so the Asr window is closing; want me to run the slower checks while you're away?
+```
+
+## What you get
+
+- **Before each prayer** (within 20 minutes): the time, what window is closing, and an offer to run something while you step away.
+- **Jumu'ah** on Fridays, up to 1 hour ahead.
+- **Last third of the night**, **end of Fajr**, and an occasional reminder of **Bismillah, Alhamdulillah or salawat** (at most every 3 hours).
+
+Cues arrive when you send a message. zikr is not an alarm or an adhan app: if you aren't typing, it says nothing, so keep your usual alarms.
+
+## Install
+
+Needs Python 3.8+.
+
+### Claude Code
+
+On Windows you also need [Git for Windows](https://git-scm.com/download/win). Type these inside Claude Code in a terminal:
+
+```
+/plugin marketplace add kthfactorial/zikr
+/plugin install zikr@zikr
+```
+
+Restart Claude Code, then send this (approve the permission prompt if one appears):
+
+```
+zikr setup London, United Kingdom
+```
+
+Copying just `skills/zikr/` into `~/.claude/skills/` gives you the commands but **not** the automatic cues, which come from the plugin's hook.
+
+### Codex, Gemini CLI, Antigravity, OpenCode
+
+```
+git clone https://github.com/kthfactorial/zikr
+cd zikr
+python install.py codex
+```
+
+Name any of `codex`, `gemini`, `antigravity`, `opencode`, and use `python3` if that is what your system calls it. The installer copies the skill to `~/.agents/skills/zikr`, adds one hook to each tool you name, backs up any settings file it changes, and prints the command to set your city. Add `--uninstall` to remove it.
+
+- **Codex:** run `/hooks` and trust the zikr hook, or nothing happens.
+- **Gemini CLI or Antigravity:** since June 2026, free and Google AI Pro/Ultra accounts use Antigravity.
+- **OpenCode:** version 2 or later.
+
+With a model such as DeepSeek, install for whichever tool you run it in.
+
+### What has been tried
+
+The script and installer have automated tests, run on Windows. The hook has run inside Claude Code. **Codex, Gemini CLI, Antigravity and OpenCode support was written from their documentation and source and has not been run inside those tools.** Nothing has been tried on macOS or Linux.
+
+## Commands
+
+| Say | Effect |
+|---|---|
+| `zikr setup <city>, <country>` | Set your location and show today's times |
+| `zikr status` | Today's times |
+| `zikr snooze 2` | Quiet for 2 hours |
+| `zikr off` / `zikr on` | All cues |
+| `zikr prayers off` / `on` | Prayer cues only; the rest stay |
+| `zikr dhikr off` / `on` | Bismillah, Alhamdulillah and salawat cues only |
+| `zikr jumuah 13:30` / `off` / `auto` | Your mosque's Friday time, or no Friday cue |
+
+## Token cost
+
+Rough estimates, at about 4 characters per token:
+
+| When | Added to context |
+|---|---|
+| Every session (the skill's description) | about 70 tokens |
+| A message with no cue due (most of them) | 0 |
+| A message with a cue | about 50 to 70 tokens, plus Claude's one-line reply |
+| Using a `zikr` command | about 700 tokens (the skill's instructions) |
+
+Where cues stay in the conversation history, a long day adds up to roughly 1,000 tokens. `zikr off` stops the cues.
+
+## Prayer times
+
+Times come from the [AlAdhan API](https://aladhan.com/prayer-times-api), which picks a calculation authority near your city (for example MUIS in Singapore, JAKIM in Malaysia, ISNA in Toronto). You can override it at setup with `--method N` ([list](https://api.aladhan.com/v1/methods)) and choose Hanafi Asr with `--hanafi`.
+
+Calculated times can differ by a few minutes from your local timetable. Check them once against your mosque. At very high latitudes, where the calculations break down, prayer cues pause.
+
+## Privacy
+
+- Your city and country are sent to `api.aladhan.com` to fetch times, about once a day. Nothing else is sent by zikr.
+- Settings and cached times stay in `~/.zikr.json`, shared by all the tools. Delete that file to reset.
+- zikr does not send your prompts or code anywhere.
+
+## How it works
+
+A hook runs [`zikr.py`](skills/zikr/scripts/zikr.py) when you send a message (in Antigravity, before each model call). The script decides whether anything is due; almost always it adds nothing. When it does, your agent words it as one line. Timing lives in code because a language model cannot reliably tell the time.
+
+## Words used here
+
+**Zikr / dhikr**: remembrance of God. **Salawat / selawat**: blessings on the Prophet ﷺ. **Jumu'ah**: the Friday congregational prayer. **Tahajjud**: voluntary night prayer.
+
+## Development
+
+Run the tests with:
+
+```
+python -m unittest discover -s tests
+```
+
+## License
+
+[MIT](LICENSE)

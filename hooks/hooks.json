@@ -1,0 +1,16 @@
+{
+  "description": "zikr: adds a one-line cue to context when a prayer time or reminder is due",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/zikr/scripts/zikr.py\" hook 2>/dev/null || python \"${CLAUDE_PLUGIN_ROOT}/skills/zikr/scripts/zikr.py\" hook || true",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
