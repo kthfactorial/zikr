@@ -32,6 +32,26 @@ class InstallTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             install.main(list(argv), home=self.home)
 
+    def offer(self, answers):
+        """Run the installer with typed answers; return the setup calls it made."""
+        replies = iter(answers)
+        done = subprocess.CompletedProcess([], 0)
+        with mock.patch.object(install, "find_python", return_value="python"), \
+                mock.patch.object(install.subprocess, "run", return_value=done) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            install.main(["codex"], home=self.home, ask=lambda prompt: next(replies))
+        return [call.args[0][2:] for call in run.call_args_list]
+
+    def test_typed_city_runs_setup(self):
+        self.assertEqual(self.offer(["London", "United Kingdom"]), [["setup", "London", "United Kingdom"]])
+
+    def test_enter_skips_setup(self):
+        self.assertEqual(self.offer([""]), [])
+
+    def test_does_not_ask_again_once_a_city_is_set(self):
+        (self.home / ".zikr.json").write_text(json.dumps({"city": "London"}), encoding="utf-8")
+        self.assertEqual(self.offer([]), [])
+
     def settings(self, tool):
         return json.loads(install.hook_file(tool, self.home).read_text(encoding="utf-8"))
 

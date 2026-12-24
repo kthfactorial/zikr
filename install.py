@@ -140,7 +140,33 @@ def is_installed(tool: str, home: Path) -> bool:
     return path.exists() and "zikr.py" in path.read_text(encoding="utf-8", errors="replace")
 
 
-def main(argv=None, home: Path | None = None) -> None:
+def offer_setup(python: str, script: Path, home: Path, ask) -> None:
+    """Run setup for the user, or say how it will happen later."""
+    config = Path(os.environ.get("ZIKR_CONFIG") or home / ".zikr.json")
+    try:
+        if json.loads(config.read_text(encoding="utf-8")).get("city"):
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+
+    if ask:
+        print("\nSet your city for prayer times. It is sent to api.aladhan.com. Press Enter to skip.")
+        try:
+            city = ask("City: ").strip()
+            country = ask("Country: ").strip() if city else ""
+        except (EOFError, KeyboardInterrupt):
+            city = country = ""
+            print()
+        if city and country:
+            env = dict(os.environ, ZIKR_CONFIG=str(config))
+            if subprocess.run([python, str(script), "setup", city, country], env=env).returncode == 0:
+                return
+
+    print("\nNo city set yet. Your agent will ask on your next message, or run:")
+    print(f'  {python} "{script}" setup "<city>" "<country>"')
+
+
+def main(argv=None, home: Path | None = None, ask=None) -> None:
     parser = argparse.ArgumentParser(description="Install zikr for other coding agents.")
     parser.add_argument("tools", nargs="+", choices=TOOLS)
     parser.add_argument("--uninstall", action="store_true")
@@ -162,9 +188,8 @@ def main(argv=None, home: Path | None = None) -> None:
     for tool in args.tools:
         configure(tool, home, python)
         print(f"Installed for {tool}. {NEXT_STEP[tool]}")
-    print("\nNow set your city:")
-    print(f'  {python} "{target / "scripts" / "zikr.py"}" setup "<city>" "<country>"')
+    offer_setup(python, target / "scripts" / "zikr.py", home, ask)
 
 
 if __name__ == "__main__":
-    main()
+    main(ask=input if sys.stdin.isatty() else None)

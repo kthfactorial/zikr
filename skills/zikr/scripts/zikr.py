@@ -25,6 +25,7 @@ PRAYER_LEAD = 20 * 60
 JUMUAH_LEAD = 60 * 60
 DHIKR_EVERY = 3 * 3600
 FETCH_RETRY = 30 * 60
+SETUP_EVERY = 24 * 3600
 
 
 def config_path() -> Path:
@@ -165,6 +166,17 @@ def prayer_cue(cfg: dict, now: datetime, fired: dict) -> str | None:
     return None
 
 
+def setup_cue() -> str:
+    """Have the agent ask where the user is, then run setup itself."""
+    python = "python" if os.name == "nt" else "python3"
+    run = f'{python} "{Path(__file__).resolve()}"'
+    return (
+        "SETUP: no city is set, so zikr has no prayer times. Ask the user, naming zikr, which city and "
+        "country they are in, and say it is sent to api.aladhan.com to fetch the times. When they answer, "
+        f'run {run} setup "<city>" "<country>" and show the result. If they decline, run {run} prayers off.'
+    )
+
+
 def next_cue(cfg: dict, now: datetime) -> str | None:
     """Return at most one cue and record that it was used. Mutates cfg."""
     if not cfg.get("enabled", True):
@@ -177,9 +189,10 @@ def next_cue(cfg: dict, now: datetime) -> str | None:
     fired = {k: v for k, v in cfg.get("fired", {}).items() if ts - v < 3 * 86400}
     cfg["fired"] = fired
 
-    if not cfg.get("city") and not cfg.get("setup_hinted"):
-        cfg["setup_hinted"] = True
-        return 'SETUP: tell the user once that "zikr setup <city>, <country>" enables prayer-time cues.'
+    # Ask again a day later if it was skipped. "prayers off" ends the asking.
+    if not cfg.get("city") and cfg.get("prayers", True) and ts - cfg.get("setup_asked", 0) >= SETUP_EVERY:
+        cfg["setup_asked"] = ts
+        return setup_cue()
 
     cue = prayer_cue(cfg, now, fired)
     if cue:
@@ -254,6 +267,8 @@ def describe(cfg: dict) -> str:
 def cmd_setup(args) -> None:
     cfg = load()
     new = dict(cfg, city=args.city.strip(), country=args.country.strip(), enabled=True, days={})
+    if not cfg.get("city"):
+        new["prayers"] = True  # a first setup undoes an earlier "no thanks"
     new["method"] = args.method
     new["school"] = 1 if args.hanafi else None
     new.pop("fetch_failed", None)

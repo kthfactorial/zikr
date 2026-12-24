@@ -1,6 +1,6 @@
 ---
 name: zikr
-description: Set up and control zikr, quiet prayer-time and dhikr cues for Muslim developers. Use when the user types "zikr" followed by a command (setup, status, snooze, off, on, prayers, dhikr, jumuah), asks about today's prayer times or zikr cues, or asks how a [zikr] line should be handled.
+description: Set up and control zikr, quiet prayer-time and dhikr cues for Muslim developers. Use when the user types "zikr" followed by a command (setup, status, snooze, off, on, prayers, dhikr, jumuah), answers zikr's question about which city they are in, asks about today's prayer times or zikr cues, or asks how a [zikr] line should be handled.
 ---
 
 # zikr
@@ -29,7 +29,7 @@ When zikr is installed with its hook, the script runs on each prompt and adds a 
 | `JUMUAH` | Suggest wrapping up in time to get ready. |
 | `TAHAJJUD` | Note the last third of the night, for extra prayer or for rest before Fajr. |
 | `DHIKR` | Pick what fits: Bismillah and a clear intention when starting, Alhamdulillah when something just worked, salawat on the Prophet ﷺ (especially Fridays). |
-| `SETUP` | Tell them how to set their city. |
+| `SETUP` | Ask which city and country they are in. When they answer, run `setup` yourself. If they decline, run `prayers off`. |
 
 ## Commands
 

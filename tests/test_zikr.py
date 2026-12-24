@@ -95,11 +95,19 @@ class CueTests(unittest.TestCase):
         self.assertIsNone(self.cue(THU, "10:00", dhikr=False, last_dhikr=0))
         self.assertIn("Maghrib", self.cue(THU, "18:55", dhikr=False, last_dhikr=0))
 
-    def test_unset_city_hints_once(self):
+    def test_unset_city_asks_once_a_day(self):
         now = at(THU, "10:00")
         cfg = {}
-        self.assertTrue(zikr.next_cue(cfg, now).startswith("SETUP"))
-        self.assertFalse((zikr.next_cue(cfg, now) or "").startswith("SETUP"))
+        first = zikr.next_cue(cfg, now)
+        self.assertTrue(first.startswith("SETUP"))
+        self.assertIn('zikr.py" setup "<city>" "<country>"', first)
+        soon = zikr.next_cue(cfg, now + timedelta(hours=23)) or ""
+        self.assertFalse(soon.startswith("SETUP"))
+        self.assertTrue(zikr.next_cue(cfg, now + timedelta(hours=24)).startswith("SETUP"))
+
+    def test_declining_stops_the_question(self):
+        cue = zikr.next_cue({"prayers": False}, at(THU, "10:00")) or ""
+        self.assertFalse(cue.startswith("SETUP"))
 
     def test_polar_times_are_ignored(self):
         flat = day(THU, Fajr="00:46", Sunrise="00:46", Maghrib="00:46", Isha="00:46")
@@ -147,6 +155,13 @@ class HookTests(unittest.TestCase):
         self.path.unlink()
         step = json.loads(self.run_cli("hook", "--format", "antigravity"))["injectSteps"][0]
         self.assertIn("[zikr] SETUP", step["systemMessage"]["systemMessage"])
+
+    def test_first_setup_undoes_a_decline(self):
+        self.path.write_text(json.dumps({"prayers": False}), encoding="utf-8")
+        data = {"timings": day(THU), "meta": {"method": {"name": "Test"}, "timezone": "Etc/UTC"}}
+        with mock.patch.object(zikr, "fetch_day", return_value=data):
+            self.run_cli("setup", "Testville", "XX")
+        self.assertTrue(json.loads(self.path.read_text(encoding="utf-8"))["prayers"])
 
     def test_request_goes_to_the_timings_endpoint(self):
         seen = []
