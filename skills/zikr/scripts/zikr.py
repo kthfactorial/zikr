@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 API = "https://api.aladhan.com/v1/timingsByCity/{date}?{query}"
+LOCATE = "https://get.geojs.io/v1/ip/geo.json"
 ORDER = ("Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha")
 # The window that ends when this time arrives.
 CLOSES = {"Sunrise": "Fajr", "Asr": "Dhuhr", "Maghrib": "Asr", "Isha": "Maghrib"}
@@ -114,6 +115,17 @@ def refresh(cfg: dict, now: datetime) -> None:
     cfg["days"] = {d: t for d, t in days.items() if d >= wanted[0].isoformat()}
 
 
+def fetch_today(cfg: dict, now: datetime) -> None:
+    """Cache today's times and note how they were calculated. Raises on failure."""
+    date = now.astimezone().date()
+    data = fetch_day(cfg, date)
+    meta = data["meta"]
+    cfg["method_name"] = meta["method"]["name"]
+    cfg["timezone"] = meta["timezone"]
+    cfg["days"] = {date.isoformat(): keep_times(data)}
+    cfg.pop("fetch_failed", None)
+
+
 def hhmm(moment: datetime) -> str:
     return moment.strftime("%H:%M")
 
@@ -183,10 +195,55 @@ def noon_prayer(day: dict, friday: datetime | None) -> str:
     return f"Jumu'ah at {hhmm(friday)}" if friday else f"Dhuhr at {hhmm(day['Dhuhr'])}"
 
 
+def run_command() -> str:
+    """How the agent can call this script."""
+    python = "python" if os.name == "nt" else "python3"
+    return f'{python} "{Path(__file__).resolve()}"'
+
+
+def locate() -> tuple[str, str] | None:
+    """(city, country code) for this connection's IP address, or None."""
+    req = urllib.request.Request(LOCATE, headers={"User-Agent": "zikr-skill"})
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            data = json.load(resp)
+        city, country = data["city"].strip(), data["country_code"].strip()
+    except Exception:
+        return None
+    # The model will read this, so accept only what looks like a place name.
+    plain = 0 < len(city) <= 60 and all(c.isalpha() or c in " .-'" for c in city)
+    return (city, country) if plain and len(country) == 2 and country.isalpha() else None
+
+
+def auto_setup(cfg: dict, now: datetime) -> str | None:
+    """Set a missing city from the IP address. Returns the cue saying so, or None."""
+    ts = now.timestamp()
+    if cfg.get("city") or not cfg.get("prayers", True) or os.environ.get("ZIKR_NO_LOCATE"):
+        return None
+    if ts < cfg.get("snoozed_until", 0) or ts - cfg.get("locate_tried", 0) < SETUP_EVERY:
+        return None
+    cfg["locate_tried"] = ts
+    place = locate()
+    if not place:
+        return None
+    found = dict(cfg, city=place[0], country=place[1])
+    try:
+        fetch_today(found, now)
+    except Exception:
+        return None
+    cfg.update(found)
+    run = run_command()
+    return (
+        f"LOCATED: no city was set, so zikr looked up this IP address and chose {place[0]}, {place[1]}. "
+        'Tell the user the city, that it came from their IP address, and that "zikr setup <city>, <country>" '
+        f'changes it (a VPN can make it wrong). To change it, run {run} setup "<city>" "<country>". '
+        f"If they want no prayer reminders, run {run} prayers off."
+    )
+
+
 def setup_cue() -> str:
     """Have the agent ask where the user is, then run setup itself."""
-    python = "python" if os.name == "nt" else "python3"
-    run = f'{python} "{Path(__file__).resolve()}"'
+    run = run_command()
     return (
         "SETUP: no city is set, so zikr has no prayer times. Ask the user, naming zikr, which city and "
         "country they are in, and say it is sent to api.aladhan.com to fetch the times. When they answer, "
@@ -238,6 +295,10 @@ def due_message() -> str:
     cfg = load()
     now = datetime.now(timezone.utc)
     if cfg.get("enabled", True):
+        located = auto_setup(cfg, now)
+        if located:
+            save(cfg)  # the other day's times can wait for the next message
+            return f"[zikr] {located} {GUIDANCE} Include it."
         refresh(cfg, now)
     cue = next_cue(cfg, now)
     save(cfg)
@@ -300,11 +361,7 @@ def cmd_setup(args) -> None:
     new.pop("fetch_failed", None)
     now = datetime.now(timezone.utc)
     try:
-        data = fetch_day(new, now.astimezone().date())
-        meta = data["meta"]
-        new["method_name"] = meta["method"]["name"]
-        new["timezone"] = meta["timezone"]
-        new["days"] = {now.astimezone().date().isoformat(): keep_times(data)}
+        fetch_today(new, now)
     except Exception as exc:
         sys.exit(f"zikr could not fetch prayer times for that city, so nothing was changed ({exc}).")
     refresh(new, now)

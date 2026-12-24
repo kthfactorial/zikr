@@ -150,7 +150,7 @@ def offer_setup(python: str, script: Path, home: Path, ask) -> None:
         pass
 
     if ask:
-        print("\nSet your city for prayer times. It is sent to api.aladhan.com. Press Enter to skip.")
+        print("\nSet your city for prayer times. It is sent to api.aladhan.com. Press Enter to have zikr detect it from your IP address.")
         try:
             city = ask("City: ").strip()
             country = ask("Country: ").strip() if city else ""
@@ -162,7 +162,7 @@ def offer_setup(python: str, script: Path, home: Path, ask) -> None:
             if subprocess.run([python, str(script), "setup", city, country], env=env).returncode == 0:
                 return
 
-    print("\nNo city set yet. Your agent will ask on your next message, or run:")
+    print("\nNo city set yet. zikr will detect it on your next message, or ask. You can also run:")
     print(f'  {python} "{script}" setup "<city>" "<country>"')
 
 

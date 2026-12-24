@@ -32,6 +32,7 @@ When zikr is installed with its hook, the script runs on each prompt and adds a 
 | `JUMUAH` | Suggest wrapping up in time to get ready. |
 | `TAHAJJUD` | Note the last third of the night, for extra prayer or for rest before Fajr. |
 | `DHIKR` | Pick what fits: Bismillah and a clear intention when starting, Alhamdulillah when something just worked, salawat on the Prophet ﷺ (especially Fridays). |
+| `LOCATED` | Say which city was chosen, that it came from their IP address, and how to change it. |
 | `SETUP` | Ask which city and country they are in. When they answer, run `setup` yourself. If they decline, run `prayers off`. |
 
 ## Commands

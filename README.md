@@ -33,7 +33,7 @@ On Windows you also need [Git for Windows](https://git-scm.com/download/win). Ty
 /plugin install zikr@zikr
 ```
 
-Restart Claude Code and send any message. zikr asks which city you're in; answer it and it sets itself up (approve the permission prompt if one appears). To set or change it yourself:
+Restart Claude Code and send any message. zikr finds your city from your IP address, tells you which one it picked and sets itself up. If it can't, it asks you (approve the permission prompt if one appears). To set or change it yourself:
 
 ```
 zikr setup London, United Kingdom
@@ -49,7 +49,7 @@ cd zikr
 python install.py codex
 ```
 
-Name any of `codex`, `gemini`, `antigravity`, `opencode`, and use `python3` if that is what your system calls it. The installer copies the skill to `~/.agents/skills/zikr`, adds one hook to each tool you name, backs up any settings file it changes, and asks for your city to run setup. Press Enter to skip, and your agent asks instead. Add `--uninstall` to remove it.
+Name any of `codex`, `gemini`, `antigravity`, `opencode`, and use `python3` if that is what your system calls it. The installer copies the skill to `~/.agents/skills/zikr`, adds one hook to each tool you name, backs up any settings file it changes, and asks for your city to run setup. Press Enter to skip, and zikr detects it on your first message. Add `--uninstall` to remove it.
 
 - **Codex:** run `/hooks` and trust the zikr hook, or nothing happens.
 - **Gemini CLI or Antigravity:** since June 2026, free and Google AI Pro/Ultra accounts use Antigravity.
@@ -73,7 +73,7 @@ The script and installer have automated tests, run on Windows. The hook has run 
 | `zikr dhikr off` / `on` | Bismillah, Alhamdulillah and salawat cues only |
 | `zikr jumuah 13:30` / `off` / `auto` | Your mosque's Friday time, or no Friday cue |
 
-If you decline the city question, prayer cues turn off and zikr stops asking. If you don't answer, it asks again a day later.
+If zikr can't detect your city, it asks. If you decline, prayer cues turn off and zikr stops asking. If you don't answer, it asks again a day later.
 
 ## Token cost
 
@@ -84,7 +84,7 @@ Rough estimates, at about 4 characters per token:
 | Every session (the skill's description) | about 80 tokens |
 | A message with no cue due (most of them) | 0 |
 | A message with a cue | about 80 to 110 tokens, plus Claude's short reply |
-| The city question, until a city is set (at most once a day) | about 170 tokens |
+| The city message: once when detected, or the question (at most once a day) | about 170 tokens |
 | Using a `zikr` command | about 700 tokens (the skill's instructions) |
 
 Where cues stay in the conversation history, a long day adds up to roughly 1,000 tokens. `zikr off` stops the cues.
@@ -97,6 +97,7 @@ Calculated times can differ by a few minutes from your local timetable. Check th
 
 ## Privacy
 
+- If no city is set, zikr asks [GeoJS](https://www.geojs.io/) (`get.geojs.io`) which city your IP address is in, at most once a day until it has one. To prevent this, set the environment variable `ZIKR_NO_LOCATE=1`, or run `zikr prayers off` or `zikr setup` before your first message. A VPN can give the wrong city.
 - Your city and country are sent to `api.aladhan.com` to fetch times, about once a day. Nothing else is sent by zikr.
 - Settings and cached times stay in `~/.zikr.json`, shared by all the tools. Delete that file to reset.
 - zikr does not send your prompts or code anywhere.

@@ -24,6 +24,7 @@ class InstallTests(unittest.TestCase):
         self.home = Path(folder.name) / "Jane Doe"
         self.home.mkdir()
         clean = {k: v for k, v in os.environ.items() if k not in ("CODEX_HOME", "XDG_CONFIG_HOME")}
+        clean["ZIKR_NO_LOCATE"] = "1"  # hook runs here must not use the network
         patcher = mock.patch.dict(os.environ, clean, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)

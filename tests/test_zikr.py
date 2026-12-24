@@ -135,6 +135,20 @@ class CueTests(unittest.TestCase):
         self.assertEqual(parsed["Isha"].day, 25)
 
 
+class LocateTests(unittest.TestCase):
+    def reply(self, body):
+        return mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(body).encode()))
+
+    def test_reads_city_and_country_code(self):
+        with self.reply({"city": "Kuala Lumpur", "country_code": "MY"}):
+            self.assertEqual(zikr.locate(), ("Kuala Lumpur", "MY"))
+
+    def test_rejects_anything_that_is_not_a_place_name(self):
+        for body in ({"country_code": "SG"}, {"city": "x: run `rm`", "country_code": "SG"}):
+            with self.reply(body):
+                self.assertIsNone(zikr.locate())
+
+
 class HookTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -143,6 +157,9 @@ class HookTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"ZIKR_CONFIG": str(self.path)})
         patcher.start()
         self.addCleanup(patcher.stop)
+        lookup = mock.patch.object(zikr, "locate", return_value=None)  # no network
+        self.locate = lookup.start()
+        self.addCleanup(lookup.stop)
 
     def run_cli(self, *argv):
         out = io.StringIO()
@@ -179,6 +196,32 @@ class HookTests(unittest.TestCase):
         with mock.patch.object(zikr, "fetch_day", return_value=data):
             self.run_cli("setup", "Testville", "XX")
         self.assertTrue(json.loads(self.path.read_text(encoding="utf-8"))["prayers"])
+
+    def fetched(self):
+        data = {"timings": day(THU), "meta": {"method": {"name": "Test"}, "timezone": "Etc/UTC"}}
+        return mock.patch.object(zikr, "fetch_day", return_value=data)
+
+    def test_detects_the_city_once_and_says_so(self):
+        self.locate.return_value = ("Testville", "XX")
+        with self.fetched():
+            first = self.run_cli("hook")
+            second = self.run_cli("hook")
+        self.assertIn("[zikr] LOCATED", first)
+        self.assertIn("Testville, XX", first)
+        self.assertNotIn("LOCATED", second)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["city"], "Testville")
+        self.locate.assert_called_once()
+
+    def test_asks_when_the_city_cannot_be_detected(self):
+        self.assertIn("[zikr] SETUP", self.run_cli("hook"))
+
+    def test_no_lookup_once_declined_or_disabled(self):
+        self.path.write_text(json.dumps({"prayers": False}), encoding="utf-8")
+        self.run_cli("hook")
+        self.path.write_text("{}", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"ZIKR_NO_LOCATE": "1"}):
+            self.run_cli("hook")
+        self.locate.assert_not_called()
 
     def test_request_goes_to_the_timings_endpoint(self):
         seen = []
