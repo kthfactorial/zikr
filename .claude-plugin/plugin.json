@@ -1,6 +1,6 @@
 {
   "name": "zikr",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Quiet prayer-time and dhikr cues for Muslim developers and builders",
   "author": { "name": "zikr contributors" },
   "license": "MIT",

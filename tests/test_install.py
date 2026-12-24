@@ -33,6 +33,38 @@ class InstallTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             install.main(list(argv), home=self.home)
 
+    def test_cloud_adds_a_committable_hook_and_removes_it(self):
+        project = self.home / "my repo"
+        settings = project / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"model": "x"}), encoding="utf-8")
+        self.run_install("cloud", "--project", str(project))
+        self.assertTrue((project / ".claude" / "skills" / "zikr" / "scripts" / "zikr.py").exists())
+        self.assertIn("UserPromptSubmit", json.loads(settings.read_text(encoding="utf-8"))["hooks"])
+        self.assertFalse(settings.with_name("settings.json.before-zikr").exists())
+        self.run_install("cloud", "--project", str(project), "--uninstall")
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), {"model": "x", "hooks": {}})
+        self.assertFalse((project / ".claude" / "skills" / "zikr").exists())
+
+    @unittest.skipUnless(shutil.which("bash"), "bash is not installed")
+    def test_cloud_hook_runs_only_in_cloud_sessions(self):
+        project = self.home / "my repo"
+        project.mkdir()
+        self.run_install("cloud", "--project", str(project))
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=project.as_posix(),
+                   ZIKR_CONFIG=str(self.home / "state.json"))
+        env.pop("CLAUDE_CODE_REMOTE", None)
+
+        def run():
+            done = subprocess.run([shutil.which("bash"), "-c", install.project_command()], env=env,
+                                  capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return done.stdout
+
+        self.assertEqual(run(), "")
+        env["CLAUDE_CODE_REMOTE"] = "true"
+        self.assertIn("[zikr] SETUP", run())
+
     def offer(self, answers):
         """Run the installer with typed answers; return the setup calls it made."""
         replies = iter(answers)

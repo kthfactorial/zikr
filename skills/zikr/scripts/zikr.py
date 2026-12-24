@@ -201,6 +201,11 @@ def run_command() -> str:
     return f'{python} "{Path(__file__).resolve()}"'
 
 
+def in_cloud() -> bool:
+    """A Claude Code cloud session: a fresh server somewhere else each time."""
+    return os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+
+
 def locate() -> tuple[str, str] | None:
     """(city, country code) for this connection's IP address, or None."""
     req = urllib.request.Request(LOCATE, headers={"User-Agent": "zikr-skill"})
@@ -215,11 +220,30 @@ def locate() -> tuple[str, str] | None:
     return (city, country) if plain and len(country) == 2 and country.isalpha() else None
 
 
+def env_setup(cfg: dict, now: datetime) -> None:
+    """Fill a missing city from ZIKR_CITY and ZIKR_COUNTRY, without asking."""
+    city = os.environ.get("ZIKR_CITY", "").strip()
+    country = os.environ.get("ZIKR_COUNTRY", "").strip()
+    if cfg.get("city") or not (city and country):
+        return
+    if now.timestamp() - cfg.get("fetch_failed", 0) < FETCH_RETRY:
+        return
+    found = dict(cfg, city=city, country=country)
+    try:
+        fetch_today(found, now)
+    except Exception:
+        cfg["fetch_failed"] = now.timestamp()
+        return
+    cfg.update(found)
+
+
 def auto_setup(cfg: dict, now: datetime) -> str | None:
     """Set a missing city from the IP address. Returns the cue saying so, or None."""
     ts = now.timestamp()
     if cfg.get("city") or not cfg.get("prayers", True) or os.environ.get("ZIKR_NO_LOCATE"):
         return None
+    if in_cloud():
+        return None  # this IP address is the cloud server's, not the user's
     if ts < cfg.get("snoozed_until", 0) or ts - cfg.get("locate_tried", 0) < SETUP_EVERY:
         return None
     cfg["locate_tried"] = ts
@@ -244,11 +268,16 @@ def auto_setup(cfg: dict, now: datetime) -> str | None:
 def setup_cue() -> str:
     """Have the agent ask where the user is, then run setup itself."""
     run = run_command()
-    return (
-        "SETUP: no city is set, so zikr has no prayer times. Ask the user, naming zikr, which city and "
-        "country they are in, and say it is sent to api.aladhan.com to fetch the times. When they answer, "
-        f'run {run} setup "<city>" "<country>" and show the result. If they decline, run {run} prayers off.'
+    cue = (
+        "SETUP: no city is set, so zikr has no prayer times. If your instructions, memory or project files "
+        "already say which city the user lives in, run setup with it and tell them. Otherwise ask them, naming "
+        "zikr, which city and country they are in, and say it is sent to api.aladhan.com to fetch the times. "
+        f'Setup: {run} setup "<city>" "<country>". If they decline, run {run} prayers off.'
     )
+    if in_cloud():
+        cue += (" If setup cannot fetch the times, tell them to add api.aladhan.com to this cloud "
+                "environment's allowed domains.")
+    return cue
 
 
 def next_cue(cfg: dict, now: datetime) -> str | None:
@@ -295,6 +324,7 @@ def due_message() -> str:
     cfg = load()
     now = datetime.now(timezone.utc)
     if cfg.get("enabled", True):
+        env_setup(cfg, now)
         located = auto_setup(cfg, now)
         if located:
             save(cfg)  # the other day's times can wait for the next message
@@ -306,7 +336,9 @@ def due_message() -> str:
         return ""
     if cue.startswith(("PRAYER", "CLOSING", "JUMUAH", "DHUHA", "TAHAJJUD")):
         return f"[zikr] {cue}{phrase_for(cue)} {GUIDANCE} {TIMELY}"
-    return f"[zikr] {cue} {GUIDANCE} {FLEXIBLE}"
+    # A cloud session starts from nothing, so its setup line cannot wait.
+    tail = "Include it." if in_cloud() and cue.startswith("SETUP") else FLEXIBLE
+    return f"[zikr] {cue} {GUIDANCE} {tail}"
 
 
 def emit(message: str, fmt: str) -> None:

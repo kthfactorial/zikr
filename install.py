@@ -3,9 +3,13 @@
 
     python install.py codex gemini antigravity opencode
     python install.py codex --uninstall
+    python install.py cloud --project path/to/your/repo
 
 Copies the skill to ~/.agents/skills/zikr, which all four tools read, and adds
 one hook to each tool you name. Existing settings are kept and backed up.
+
+"cloud" instead adds zikr to one repository, so Claude Code cloud sessions on it
+have the cues. Commit the .claude folder it writes.
 """
 
 from __future__ import annotations
@@ -71,10 +75,10 @@ def read_settings(path: Path) -> dict:
     return data
 
 
-def write_settings(path: Path, data: dict) -> None:
+def write_settings(path: Path, data: dict, backup_first: bool = True) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = path.with_name(path.name + ".before-zikr")
-    if path.exists() and not backup.exists():
+    if backup_first and path.exists() and not backup.exists():
         shutil.copy2(path, backup)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -135,6 +139,39 @@ def configure(tool: str, home: Path, python: str | None) -> None:
     write_settings(path, data)
 
 
+def project_command() -> str:
+    """The committed hook. It does nothing outside a cloud session, where the plugin runs."""
+    script = '"$CLAUDE_PROJECT_DIR/.claude/skills/zikr/scripts/zikr.py"'
+    return (f'[ "$CLAUDE_CODE_REMOTE" != "true" ] || python3 {script} hook 2>/dev/null '
+            f"|| python {script} hook || true")
+
+
+def configure_project(project: Path, install: bool) -> None:
+    """Add zikr to a repository for cloud sessions, or take it out again."""
+    if not project.is_dir():
+        sys.exit(f"{project} is not a folder.")
+    path = project / ".claude" / "settings.json"
+    skill = project / ".claude" / "skills" / "zikr"
+    if not install and not path.exists():
+        data = None
+    else:
+        data = read_settings(path)
+        hook = {"type": "command", "command": project_command(), "timeout": 15}
+        set_event_hook(data, "UserPromptSubmit", {"hooks": [hook]} if install else None)
+    if install:
+        shutil.copytree(SOURCE, skill, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+    elif skill.exists():
+        shutil.rmtree(skill)
+    if data is not None:
+        write_settings(path, data, backup_first=False)  # git keeps the history
+
+
+CLOUD_STEPS = """Added zikr to {project} for cloud sessions. To finish:
+  1. Commit and push the .claude folder.
+  2. In the cloud environment, allow the domain api.aladhan.com.
+  3. To skip the city question, set ZIKR_CITY and ZIKR_COUNTRY there too."""
+
+
 def is_installed(tool: str, home: Path) -> bool:
     path = hook_file(tool, home)
     return path.exists() and "zikr.py" in path.read_text(encoding="utf-8", errors="replace")
@@ -168,11 +205,21 @@ def offer_setup(python: str, script: Path, home: Path, ask) -> None:
 
 def main(argv=None, home: Path | None = None, ask=None) -> None:
     parser = argparse.ArgumentParser(description="Install zikr for other coding agents.")
-    parser.add_argument("tools", nargs="+", choices=TOOLS)
+    parser.add_argument("tools", nargs="+", choices=TOOLS + ("cloud",))
     parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--project", type=Path, help='the repository to add zikr to, for "cloud"')
     args = parser.parse_args(argv)
     home = home or Path.home()
     target = skill_dir(home)
+
+    if "cloud" in args.tools:
+        if not args.project:
+            parser.error('"cloud" needs --project path/to/your/repo')
+        configure_project(args.project, not args.uninstall)
+        print(f"Removed zikr from {args.project}." if args.uninstall else CLOUD_STEPS.format(project=args.project))
+        args.tools = [t for t in args.tools if t != "cloud"]
+        if not args.tools:
+            return
 
     if args.uninstall:
         for tool in args.tools:

@@ -157,6 +157,8 @@ class HookTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"ZIKR_CONFIG": str(self.path)})
         patcher.start()
         self.addCleanup(patcher.stop)
+        for name in ("CLAUDE_CODE_REMOTE", "ZIKR_CITY", "ZIKR_COUNTRY", "ZIKR_NO_LOCATE"):
+            os.environ.pop(name, None)  # the patch above restores these afterwards
         lookup = mock.patch.object(zikr, "locate", return_value=None)  # no network
         self.locate = lookup.start()
         self.addCleanup(lookup.stop)
@@ -222,6 +224,21 @@ class HookTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ZIKR_NO_LOCATE": "1"}):
             self.run_cli("hook")
         self.locate.assert_not_called()
+
+    def test_cloud_never_locates_by_ip_and_must_not_skip_setup(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_REMOTE": "true"}):
+            out = self.run_cli("hook")
+        self.locate.assert_not_called()
+        self.assertIn("[zikr] SETUP", out)
+        self.assertIn("allowed domains", out)
+        self.assertNotIn("Skip if", out)
+
+    def test_city_from_the_environment_needs_no_question(self):
+        env = {"CLAUDE_CODE_REMOTE": "true", "ZIKR_CITY": "Testville", "ZIKR_COUNTRY": "XX"}
+        with mock.patch.dict(os.environ, env), self.fetched():
+            out = self.run_cli("hook")
+        self.assertNotIn("SETUP", out)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["city"], "Testville")
 
     def test_request_goes_to_the_timings_endpoint(self):
         seen = []
