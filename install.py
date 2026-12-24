@@ -93,7 +93,17 @@ def write_settings(path: Path, data: dict, backup_first: bool = True) -> None:
 def set_event_hook(data: dict, event: str, entry: dict | None) -> None:
     """Replace zikr's group under data['hooks'][event], keeping everyone else's."""
     hooks = data.setdefault("hooks", {})
-    groups = [g for g in hooks.get(event, []) if "zikr.py" not in json.dumps(g)]
+    groups = []
+    for group in hooks.get(event, []):
+        inner = group.get("hooks") if isinstance(group, dict) else None
+        if isinstance(inner, list):
+            kept = [h for h in inner if "zikr.py" not in json.dumps(h)]
+            if not kept and inner:
+                continue
+            group = dict(group, hooks=kept)
+        elif "zikr.py" in json.dumps(group):
+            continue
+        groups.append(group)
     if entry:
         groups.append(entry)
     if groups:
@@ -172,7 +182,8 @@ def configure_project(project: Path, install: bool) -> None:
 
 
 CLOUD_STEPS = """Added zikr to {project} for cloud sessions. To finish:
-  1. Commit and push the .claude folder.
+  1. Commit and push the .claude folder. If git ignores it, use
+     git add -f .claude/settings.json .claude/skills/zikr
   2. In the cloud environment, allow the domain api.aladhan.com.
   3. To skip the city question, set ZIKR_CITY and ZIKR_COUNTRY there too."""
 

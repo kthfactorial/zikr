@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -73,6 +74,11 @@ class CueTests(unittest.TestCase):
         self.assertIn("Next: Dhuhr at 13:10", zikr.next_cue(cfg, now))
         self.assertIsNone(zikr.next_cue(cfg, now + timedelta(hours=1)))
         self.assertIn("Jumu'ah at 13:10", self.cue(FRI, "09:00"))
+
+    def test_friday_dhuha_stops_before_the_jumuah_window(self):
+        told = {f"{FRI}:Jumuah": at(FRI, "11:30").timestamp()}
+        self.assertIsNone(self.cue(FRI, "11:40", jumuah="12:30", fired=told))
+        self.assertIn("Jumu'ah at 12:30", self.cue(FRI, "11:00", jumuah="12:30"))
 
     def test_ending_fajr_hands_over_to_what_is_next(self):
         cue = self.cue(THU, "06:50")
@@ -246,6 +252,35 @@ class HookTests(unittest.TestCase):
         self.assertIn("[zikr] SETUP", out["hookSpecificOutput"]["additionalContext"])
         self.path.write_text(json.dumps({"enabled": False}), encoding="utf-8")
         self.assertEqual(self.run_cli("hook", "--format", "codex"), "")
+
+    def test_a_failed_fetch_never_swaps_in_a_guessed_city(self):
+        env = {"ZIKR_CITY": "Testville", "ZIKR_COUNTRY": "XX"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(zikr, "fetch_day", side_effect=OSError):
+            out = self.run_cli("hook")
+        self.locate.assert_not_called()
+        self.assertIn("ZIKR_CITY", out)
+
+    def test_hook_gives_up_on_a_stalled_network(self):
+        self.path.write_text(json.dumps({"city": "Testville", "country": "XX"}), encoding="utf-8")
+        stall = lambda req, timeout: time.sleep(5)
+        with mock.patch.object(zikr, "HOOK_NETWORK_LIMIT", 0.2), mock.patch("urllib.request.urlopen", stall):
+            start = time.monotonic()
+            self.run_cli("hook")
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertIn("fetch_failed", json.loads(self.path.read_text(encoding="utf-8")))
+
+    def test_detecting_near_a_prayer_still_gives_its_cue(self):
+        self.locate.return_value = ("Testville", "XX")
+        now = datetime.now(timezone.utc)
+        soon = {k: (now + timedelta(minutes=10 + 60 * i)).isoformat(timespec="seconds")
+                for i, k in enumerate(zikr.ORDER)}
+        soon["Lastthird"] = (now + timedelta(hours=12)).isoformat(timespec="seconds")
+        data = {"timings": soon, "meta": {"method": {"name": "Test"}, "timezone": "Etc/UTC"}}
+        with mock.patch.object(zikr, "fetch_day", return_value=data), \
+                mock.patch.object(zikr, "jumuah_time", return_value=None):
+            out = self.run_cli("hook")
+        self.assertIn("LOCATED", out)
+        self.assertIn("Also tell them: PRAYER: Fajr", out)
 
     def test_request_goes_to_the_timings_endpoint(self):
         seen = []

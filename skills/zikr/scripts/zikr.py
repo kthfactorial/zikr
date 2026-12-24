@@ -10,7 +10,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -28,6 +31,9 @@ DHIKR_EVERY = 3 * 3600
 FETCH_RETRY = 30 * 60
 SETUP_EVERY = 24 * 3600
 DHUHA_AFTER_SUNRISE = 20 * 60
+# All of one hook run's network calls; the tools kill a hook after 10 to 15 seconds.
+HOOK_NETWORK_LIMIT = 7
+_deadline = None
 
 COME = "Hayya 'alas-solah (come to prayer)"
 BETTER = "As-solatu khayrun minan-nawm (prayer is better than sleep)"
@@ -62,9 +68,39 @@ def fetch_day(cfg: dict, date) -> dict:
     if cfg.get("school") is not None:
         query["school"] = cfg["school"]
     url = API.format(date=date.strftime("%d-%m-%Y"), query=urllib.parse.urlencode(query))
-    req = urllib.request.Request(url, headers={"User-Agent": "zikr-skill"})
-    with urllib.request.urlopen(req, timeout=4) as resp:
-        return json.load(resp)["data"]
+    return get_json(url, 4)["data"]
+
+
+def get_json(url: str, timeout: float):
+    """GET and decode JSON. Inside a hook, also give up at the overall deadline.
+
+    urlopen's timeout is per address and per read, and leaves out DNS, so a
+    silent firewall can hold it far longer than asked.
+    """
+    result = []
+
+    def work():
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "zikr-skill"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                result.append((json.load(resp), None))
+        except Exception as exc:
+            result.append((None, exc))
+
+    if _deadline is None:
+        work()
+    else:
+        left = _deadline - time.monotonic()
+        if left > 0:
+            thread = threading.Thread(target=work, daemon=True)
+            thread.start()
+            thread.join(left)
+    if not result:
+        raise TimeoutError("zikr: the network took too long")
+    data, error = result[0]
+    if error:
+        raise error
+    return data
 
 
 def keep_times(data: dict) -> dict:
@@ -106,12 +142,17 @@ def refresh(cfg: dict, now: datetime) -> None:
     today = city_now(cfg, now).date()
     wanted = [today - timedelta(days=1), today]
     days = cfg.get("days", {})
-    try:
-        for date in wanted:
-            if date.isoformat() not in days:
-                days[date.isoformat()] = keep_times(fetch_day(cfg, date))
-    except Exception:
+    missing = [date for date in wanted if date.isoformat() not in days]
+    if missing:
+        # Recorded first, so a run that gets killed is not repeated on every prompt.
         cfg["fetch_failed"] = now.timestamp()
+        save(cfg)
+        try:
+            for date in missing:
+                days[date.isoformat()] = keep_times(fetch_day(cfg, date))
+            cfg.pop("fetch_failed")
+        except Exception:
+            pass
     cfg["days"] = {d: t for d, t in days.items() if d >= wanted[0].isoformat()}
 
 
@@ -165,7 +206,7 @@ def prayer_cue(cfg: dict, now: datetime, fired: dict) -> str | None:
             if not 0 < seconds <= PRAYER_LEAD or key in fired:
                 continue
             fired[key] = now.timestamp()
-            mins = int(seconds // 60)
+            mins = max(1, int(seconds // 60))
             if name == "Sunrise":
                 dhuha = day[name] + timedelta(seconds=DHUHA_AFTER_SUNRISE)
                 return (f"CLOSING: Fajr ends in {mins} min, at sunrise ({hhmm(day[name])}). "
@@ -185,7 +226,10 @@ def prayer_cue(cfg: dict, now: datetime, fired: dict) -> str | None:
         # Dhuha: from a little after sunrise until the Dhuhr reminder takes over.
         opens = day["Sunrise"] + timedelta(seconds=DHUHA_AFTER_SUNRISE)
         key = f"{date}:Dhuha"
-        if opens <= now < day["Dhuhr"] - timedelta(seconds=PRAYER_LEAD) and key not in fired:
+        closes = day["Dhuhr"] - timedelta(seconds=PRAYER_LEAD)
+        if friday:
+            closes = min(closes, friday - timedelta(seconds=JUMUAH_LEAD))
+        if opens <= now < closes and key not in fired:
             fired[key] = now.timestamp()
             return f"DHUHA: the time for Dhuha, a voluntary prayer, is open. Next: {noon_prayer(day, friday)}."
     return None
@@ -197,7 +241,9 @@ def noon_prayer(day: dict, friday: datetime | None) -> str:
 
 def run_command() -> str:
     """How the agent can call this script."""
-    python = "python" if os.name == "nt" else "python3"
+    python = "python3"
+    if os.name == "nt":
+        python = "py" if not shutil.which("python") and shutil.which("py") else "python"
     return f'{python} "{Path(__file__).resolve()}"'
 
 
@@ -208,15 +254,13 @@ def in_cloud() -> bool:
 
 def locate() -> tuple[str, str] | None:
     """(city, country code) for this connection's IP address, or None."""
-    req = urllib.request.Request(LOCATE, headers={"User-Agent": "zikr-skill"})
     try:
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            data = json.load(resp)
+        data = get_json(LOCATE, 3)
         city, country = data["city"].strip(), data["country_code"].strip()
     except Exception:
         return None
     # The model will read this, so accept only what looks like a place name.
-    plain = 0 < len(city) <= 60 and all(c.isalpha() or c in " .-'" for c in city)
+    plain = 0 < len(city) <= 40 and len(city.split()) <= 5 and all(c.isalpha() or c in " .-'" for c in city)
     return (city, country) if plain and len(country) == 2 and country.isalpha() else None
 
 
@@ -228,13 +272,21 @@ def env_setup(cfg: dict, now: datetime) -> None:
         return
     if now.timestamp() - cfg.get("fetch_failed", 0) < FETCH_RETRY:
         return
+    cfg["fetch_failed"] = now.timestamp()  # in case this run is killed
+    save(cfg)
     found = dict(cfg, city=city, country=country)
     try:
         fetch_today(found, now)
     except Exception:
-        cfg["fetch_failed"] = now.timestamp()
         return
+    found.pop("fetch_failed", None)
+    cfg.pop("fetch_failed")
     cfg.update(found)
+
+
+def env_city_given() -> bool:
+    """The user named a city in the environment, so never guess one."""
+    return bool(os.environ.get("ZIKR_CITY") or os.environ.get("ZIKR_COUNTRY"))
 
 
 def auto_setup(cfg: dict, now: datetime) -> str | None:
@@ -242,11 +294,14 @@ def auto_setup(cfg: dict, now: datetime) -> str | None:
     ts = now.timestamp()
     if cfg.get("city") or not cfg.get("prayers", True) or os.environ.get("ZIKR_NO_LOCATE"):
         return None
+    if env_city_given():
+        return None
     if in_cloud():
         return None  # this IP address is the cloud server's, not the user's
     if ts < cfg.get("snoozed_until", 0) or ts - cfg.get("locate_tried", 0) < SETUP_EVERY:
         return None
     cfg["locate_tried"] = ts
+    save(cfg)  # before the network, in case this run is killed
     place = locate()
     if not place:
         return None
@@ -268,6 +323,10 @@ def auto_setup(cfg: dict, now: datetime) -> str | None:
 def setup_cue() -> str:
     """Have the agent ask where the user is, then run setup itself."""
     run = run_command()
+    if env_city_given():
+        return ("SETUP: zikr has no prayer times yet for the city in ZIKR_CITY and ZIKR_COUNTRY. Tell the user "
+                "to check that both are set and spelled correctly, and that api.aladhan.com is reachable "
+                "(in a cloud session, add it to the environment's allowed domains).")
     cue = (
         "SETUP: no city is set, so zikr has no prayer times. If your instructions, memory or project files "
         "already say which city the user lives in, run setup with it and tell them. Otherwise ask them, naming "
@@ -321,12 +380,24 @@ def phrase_for(cue: str) -> str:
 
 def due_message() -> str:
     """The line to hand to the model, or an empty string."""
+    global _deadline
+    _deadline = time.monotonic() + HOOK_NETWORK_LIMIT
+    try:
+        return build_message()
+    finally:
+        _deadline = None
+
+
+def build_message() -> str:
     cfg = load()
     now = datetime.now(timezone.utc)
     if cfg.get("enabled", True):
         env_setup(cfg, now)
         located = auto_setup(cfg, now)
         if located:
+            also = prayer_cue(cfg, now, cfg.setdefault("fired", {}))
+            if also:  # a prayer that is due must not wait for the next message
+                located += f" Also tell them: {also}{phrase_for(also)}"
             save(cfg)  # the other day's times can wait for the next message
             return f"[zikr] {located} {GUIDANCE} Include it."
         refresh(cfg, now)

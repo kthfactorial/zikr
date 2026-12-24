@@ -46,7 +46,7 @@ Copying just `skills/zikr/` into `~/.claude/skills/` gives you the commands but 
 A plugin installed on your computer does not reach [cloud sessions](https://claude.ai/code). Use **one** of these, or you may get each cue twice:
 
 - **All your repositories:** at [claude.ai/customize/plugins](https://claude.ai/customize/plugins), add the marketplace `kthfactorial/zikr` and install zikr. The docs do not say whether a plugin's hooks run in cloud sessions, so check that cues appear.
-- **One repository:** run this from your zikr clone, then commit and push the `.claude` folder it writes. The docs say a repository's hooks run in cloud sessions started with that one repository. The hook does nothing outside the cloud.
+- **One repository:** run this from your zikr clone, then commit and push the `.claude` folder it writes. The docs say a repository's hooks run in cloud sessions started with that one repository. The hook does nothing outside the cloud. It needs a bash shell, so on Windows a teammate without Git for Windows may see a hook error.
 
   ```
   python install.py cloud --project path/to/your/repo
@@ -115,7 +115,7 @@ Calculated times can differ by a few minutes from your local timetable. Check th
 
 ## Privacy
 
-- Outside cloud sessions, if no city is set, zikr asks [GeoJS](https://www.geojs.io/) (`get.geojs.io`) which city your IP address is in, at most once a day until it has one. To prevent this, set the environment variable `ZIKR_NO_LOCATE=1`, or run `zikr prayers off` or `zikr setup` before your first message. A VPN can give the wrong city.
+- Outside cloud sessions, if no city is set, zikr asks [GeoJS](https://www.geojs.io/) (`get.geojs.io`) which city your IP address is in, at most once a day until it has one. To prevent this, set the environment variable `ZIKR_NO_LOCATE=1`, or set `ZIKR_CITY` and `ZIKR_COUNTRY`. Telling your agent `zikr setup` or `zikr prayers off` is itself a message, so the lookup has already happened by then. A VPN can give the wrong city.
 - Your city and country are sent to `api.aladhan.com` to fetch times, about once a day. Nothing else is sent by zikr.
 - Settings and cached times stay in `~/.zikr.json`, shared by all the tools. Delete that file to reset.
 - zikr does not send your prompts or code anywhere.

@@ -23,7 +23,8 @@ class InstallTests(unittest.TestCase):
         # A space in the path is the awkward case for hook commands.
         self.home = Path(folder.name) / "Jane Doe"
         self.home.mkdir()
-        clean = {k: v for k, v in os.environ.items() if k not in ("CODEX_HOME", "XDG_CONFIG_HOME")}
+        ours = ("CODEX_HOME", "XDG_CONFIG_HOME", "CLAUDE_CODE_REMOTE", "ZIKR_CONFIG", "ZIKR_CITY", "ZIKR_COUNTRY")
+        clean = {k: v for k, v in os.environ.items() if k not in ours}
         clean["ZIKR_NO_LOCATE"] = "1"  # hook runs here must not use the network
         patcher = mock.patch.dict(os.environ, clean, clear=True)
         patcher.start()
@@ -76,6 +77,12 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(copy.exists())
         self.run_install("antigravity", "--uninstall")
         self.assertFalse(copy.exists())
+
+    def test_keeps_a_users_hook_that_shares_a_group_with_ours(self):
+        mine = {"type": "command", "command": "mine"}
+        data = {"hooks": {"UserPromptSubmit": [{"hooks": [mine, {"command": "x zikr.py hook"}]}]}}
+        install.set_event_hook(data, "UserPromptSubmit", None)
+        self.assertEqual(data["hooks"]["UserPromptSubmit"], [{"hooks": [mine]}])
 
     def offer(self, answers):
         """Run the installer with typed answers; return the setup calls it made."""
