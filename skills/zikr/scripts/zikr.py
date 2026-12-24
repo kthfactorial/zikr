@@ -352,6 +352,9 @@ def emit(message: str, fmt: str) -> None:
         steps = [{"systemMessage": {"systemMessage": message}}] if message else []
         print(json.dumps({"injectSteps": steps}))
     elif message:
+        if fmt == "codex":  # Codex takes text starting with "[" for broken JSON
+            message = json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                         "additionalContext": message}})
         print(message)
 
 
@@ -464,7 +467,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="show today's times").set_defaults(func=cmd_status)
     hook = sub.add_parser("hook", help="print a cue if one is due")
-    hook.add_argument("--format", choices=("text", "gemini", "antigravity"), default="text")
+    hook.add_argument("--format", choices=("text", "codex", "gemini", "antigravity"), default="text")
     hook.set_defaults(func=cmd_hook)
     for name in ("on", "off"):
         sub.add_parser(name).set_defaults(func=cmd_switch)

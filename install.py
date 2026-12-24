@@ -37,6 +37,11 @@ def skill_dir(home: Path) -> Path:
     return home / ".agents" / "skills" / "zikr"
 
 
+def antigravity_skill_dir(home: Path) -> Path:
+    """The Antigravity IDE reads skills only from here, not from ~/.agents."""
+    return home / ".gemini" / "config" / "skills" / "zikr"
+
+
 def hook_file(tool: str, home: Path) -> Path:
     if tool == "codex":
         return Path(os.environ.get("CODEX_HOME") or home / ".codex") / "hooks.json"
@@ -127,7 +132,7 @@ def configure(tool: str, home: Path, python: str | None) -> None:
     elif tool == "codex":
         entry = None
         if python:
-            entry = {"hooks": [{"type": "command", "command": command_line(python, script), "timeout": 15}]}
+            entry = {"hooks": [{"type": "command", "command": command_line(python, script, "codex"), "timeout": 15}]}
         set_event_hook(data, "UserPromptSubmit", entry)
     else:  # gemini: timeout is in milliseconds
         entry = None
@@ -225,13 +230,17 @@ def main(argv=None, home: Path | None = None, ask=None) -> None:
         for tool in args.tools:
             configure(tool, home, None)
             print(f"Removed zikr from {tool}.")
+        if "antigravity" in args.tools and antigravity_skill_dir(home).exists():
+            shutil.rmtree(antigravity_skill_dir(home))
         if target.exists() and not any(is_installed(t, home) for t in TOOLS):
             shutil.rmtree(target)
             print(f"Removed {target}. Your settings remain in {home / '.zikr.json'}.")
         return
 
     python = find_python()
-    shutil.copytree(SOURCE, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+    folders = [target] + ([antigravity_skill_dir(home)] if "antigravity" in args.tools else [])
+    for folder in folders:
+        shutil.copytree(SOURCE, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
     for tool in args.tools:
         configure(tool, home, python)
         print(f"Installed for {tool}. {NEXT_STEP[tool]}")

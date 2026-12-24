@@ -41,6 +41,24 @@ zikr setup London, United Kingdom
 
 Copying just `skills/zikr/` into `~/.claude/skills/` gives you the commands but **not** the automatic cues, which come from the plugin's hook.
 
+### Claude Code cloud sessions
+
+A plugin installed on your computer does not reach [cloud sessions](https://claude.ai/code). Use **one** of these, or you may get each cue twice:
+
+- **All your repositories:** at [claude.ai/customize/plugins](https://claude.ai/customize/plugins), add the marketplace `kthfactorial/zikr` and install zikr. The docs do not say whether a plugin's hooks run in cloud sessions, so check that cues appear.
+- **One repository:** run this from your zikr clone, then commit and push the `.claude` folder it writes. The docs say a repository's hooks run in cloud sessions started with that one repository. The hook does nothing outside the cloud.
+
+  ```
+  python install.py cloud --project path/to/your/repo
+  ```
+
+Then, in the cloud environment's settings:
+
+1. **Required:** set network access to Limited and add `api.aladhan.com` to the allowed domains, keeping package managers checked.
+2. **Recommended:** add the variables `ZIKR_CITY=Singapore` and `ZIKR_COUNTRY=Singapore` (with your own). zikr then sets itself up without asking.
+
+Without those variables, the agent uses a city it already knows from your instructions or memory, or asks. zikr never guesses from the IP address in the cloud, because that is the server's. Each new session starts fresh, so commands such as `zikr off` last only for that session.
+
 ### Codex, Gemini CLI, Antigravity, OpenCode
 
 ```
@@ -59,7 +77,7 @@ With a model such as DeepSeek, install for whichever tool you run it in.
 
 ### What has been tried
 
-The script and installer have automated tests, run on Windows. The hook has run inside Claude Code. **Codex, Gemini CLI, Antigravity and OpenCode support was written from their documentation and source and has not been run inside those tools.** Nothing has been tried on macOS or Linux.
+The script and installer have automated tests, run on GitHub for Linux, macOS and Windows. The hook has run inside Claude Code. **Codex, Gemini CLI, Antigravity and OpenCode support was written from their documentation and source and has not been run inside those tools.** Cloud support has been tested by simulation, not inside a real cloud session.
 
 ## Commands
 
@@ -97,7 +115,7 @@ Calculated times can differ by a few minutes from your local timetable. Check th
 
 ## Privacy
 
-- If no city is set, zikr asks [GeoJS](https://www.geojs.io/) (`get.geojs.io`) which city your IP address is in, at most once a day until it has one. To prevent this, set the environment variable `ZIKR_NO_LOCATE=1`, or run `zikr prayers off` or `zikr setup` before your first message. A VPN can give the wrong city.
+- Outside cloud sessions, if no city is set, zikr asks [GeoJS](https://www.geojs.io/) (`get.geojs.io`) which city your IP address is in, at most once a day until it has one. To prevent this, set the environment variable `ZIKR_NO_LOCATE=1`, or run `zikr prayers off` or `zikr setup` before your first message. A VPN can give the wrong city.
 - Your city and country are sent to `api.aladhan.com` to fetch times, about once a day. Nothing else is sent by zikr.
 - Settings and cached times stay in `~/.zikr.json`, shared by all the tools. Delete that file to reset.
 - zikr does not send your prompts or code anywhere.

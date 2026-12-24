@@ -65,6 +65,18 @@ class InstallTests(unittest.TestCase):
         env["CLAUDE_CODE_REMOTE"] = "true"
         self.assertIn("[zikr] SETUP", run())
 
+    def test_codex_hook_asks_for_json_output(self):
+        self.run_install("codex")
+        command = self.settings("codex")["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        self.assertTrue(command.endswith("--format codex"), command)
+
+    def test_antigravity_ide_gets_its_own_copy_of_the_skill(self):
+        self.run_install("antigravity")
+        copy = install.antigravity_skill_dir(self.home) / "SKILL.md"
+        self.assertTrue(copy.exists())
+        self.run_install("antigravity", "--uninstall")
+        self.assertFalse(copy.exists())
+
     def offer(self, answers):
         """Run the installer with typed answers; return the setup calls it made."""
         replies = iter(answers)

@@ -240,6 +240,13 @@ class HookTests(unittest.TestCase):
         self.assertNotIn("SETUP", out)
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["city"], "Testville")
 
+    def test_codex_gets_json_because_it_rejects_a_leading_bracket(self):
+        out = json.loads(self.run_cli("hook", "--format", "codex"))
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+        self.assertIn("[zikr] SETUP", out["hookSpecificOutput"]["additionalContext"])
+        self.path.write_text(json.dumps({"enabled": False}), encoding="utf-8")
+        self.assertEqual(self.run_cli("hook", "--format", "codex"), "")
+
     def test_request_goes_to_the_timings_endpoint(self):
         seen = []
         with mock.patch("urllib.request.urlopen", side_effect=lambda req, timeout: seen.append(req.full_url) or (_ for _ in ()).throw(OSError())):
